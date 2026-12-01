@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ember Rooms</title>
+  <link rel="icon" href="data:," />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500&family=Instrument+Serif&display=swap" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <canvas id="scene" aria-label="Isometric view of a small four-room home at night"></canvas>
+
+  <div id="loading" role="status">Turning the lights on…</div>
+
+  <header class="brand">
+    <h1>ember rooms</h1>
+    <p>a small world after dark</p>
+    <button class="pill" id="explore" aria-expanded="false" aria-controls="panel"><span class="amber">✥</span> Make yourself at home</button>
+  </header>
+
+  <aside id="panel" class="panel play" hidden aria-labelledby="playTitle">
+    <div class="play-head">
+      <p class="eyebrow">A little room to play</p>
+      <button class="close" id="panelClose" aria-label="Close panel">✕</button>
+    </div>
+    <h2 id="playTitle">Make it yours.</h2>
+    <div class="seg" role="tablist" aria-label="Mode">
+      <button role="tab" id="tabDiscover" aria-selected="true">Discover</button>
+      <button role="tab" id="tabArrange" aria-selected="false">Arrange ↗</button>
+      <button role="tab" id="tabPeople" aria-selected="false">People</button>
+    </div>
+    <label class="field">Your room<select id="roomSel"></select></label>
+    <label class="field" id="objField"><span id="objLabel">Choose an object, or touch it in the room</span><select id="objSel"></select></label>
+
+    <div id="peopleBox" hidden>
+      <section class="mates" aria-labelledby="matesTitle">
+        <p class="field-title" id="matesTitle">Roommates</p>
+        <p class="hint tight" id="mateNote" aria-live="polite">Shared with everyone in the house.</p>
+        <div id="mateList"></div>
+        <form id="mateAdd" class="mate">
+          <input name="who" maxlength="30" required placeholder="New roommate" aria-label="New roommate name">
+          <input name="url" maxlength="300" placeholder="https://…" aria-label="New roommate link">
+          <button>Add</button>
+        </form>
+      </section>
+      <label class="field">Who<select id="charSel"></select></label>
+      <p class="doing" id="charDoing" aria-live="polite">Settling in…</p>
+      <label class="field">Personality, in your words<textarea id="charBio" rows="3"></textarea></label>
+      <button class="act" id="charRead">Read personality from text</button>
+      <div id="traits" class="traits"></div>
+      <div class="grid two">
+        <button id="charCall">Call to this room</button>
+        <button id="charArrange">Arrange it his way</button>
+        <button id="charWave">Say hi</button>
+        <button id="charFollow" aria-pressed="false">Follow</button>
+        <button id="charPause">❚❚ Pause</button>
+      </div>
+      <p class="hint">He chooses what to do from these traits: lamps, drawers, books, music, exercise, and moving furniture to suit him.</p>
+    </div>
+
+    <div id="discoverBox">
+      <button class="act" id="actBtn" disabled>Pick something to use</button>
+      <p class="hint">Open a door. Pull out a drawer. Settle into the room.</p>
+    </div>
+
+    <div id="arrangeBox" hidden>
+      <div class="grid" aria-label="Move selected furniture">
+        <button data-op="left" title="Move back-left (←)" aria-label="Move back-left">↖</button>
+        <button data-op="up" title="Move back-right (↑)" aria-label="Move back-right">↗</button>
+        <button data-op="rotl" title="Rotate left (r)" aria-label="Rotate left">⟲</button>
+        <button data-op="dup" title="Duplicate" aria-label="Duplicate">⧉</button>
+        <button data-op="down" title="Move front-left (↓)" aria-label="Move front-left">↙</button>
+        <button data-op="right" title="Move front-right (→)" aria-label="Move front-right">↘</button>
+        <button data-op="rotr" title="Rotate right (R)" aria-label="Rotate right">⟳</button>
+        <button data-op="remove" title="Remove (Delete)" aria-label="Remove">🗑</button>
+      </div>
+      <label class="field">Add furniture<select id="addSel"></select></label>
+      <button class="act" id="addBtn">Add to this room</button>
+      <p class="hint">Drag furniture across the floor. Arrow keys nudge, r rotates, Delete removes. Changes are saved in this browser.</p>
+    </div>
+
+    <div class="play-foot">
+      <span id="status">Ready to explore</span>
+      <button class="link" id="resetRoom">Reset room</button>
+    </div>
+  </aside>
+
+  <nav class="tools" aria-label="Scene controls">
+    <button class="pill" id="mode" aria-pressed="true">☾ <span>Night</span></button>
+    <button class="icon" id="lights" aria-pressed="true" aria-label="Toggle lamps" title="Lamps">💡</button>
+    <button class="icon" id="rain" aria-pressed="true" aria-label="Toggle rain" title="Rain">☂</button>
+    <button class="icon" id="reset" aria-label="Reset scene" title="Reset">↺</button>
+    <button class="icon" id="help" aria-label="Help" title="Help">?</button>
+  </nav>
+  <button class="pill bag" id="bag" aria-expanded="false">Bag <b id="bagCount">0</b></button>
+  <div id="bagList" class="panel" hidden></div>
+
+  <footer class="caption">
+    <p>A shared home. A slower rhythm.</p>
+    <p id="clock"></p>
+  </footer>
+  <div class="actions">
+    <button class="pill small" id="tour">▷ Take a tour</button>
+    <button class="pill small" id="sound" aria-pressed="false">♪ Sound off</button>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="Rooms"></nav>
+
+  <div id="toast" class="panel" role="status" hidden></div>
+
+  <div id="linkCard" class="panel card" role="dialog" aria-labelledby="linkWho" hidden>
+    <div class="play-head">
+      <p class="eyebrow" id="linkWho">Laptop</p>
+      <button class="close" id="linkClose" aria-label="Close">✕</button>
+    </div>
+    <a id="linkA" class="act link-out" target="_blank" rel="noopener noreferrer"></a>
+    <p id="linkNone" class="hint" hidden>No link yet. Add one under People → Roommates.</p>
+  </div>
+
+  <section id="call" class="panel call" aria-labelledby="callTitle" hidden>
+    <div class="play-head">
+      <p class="eyebrow" id="callTitle">Living-room call</p>
+    </div>
+    <p id="callStatus" class="hint" aria-live="polite"></p>
+    <div id="callGrid" class="call-grid"></div>
+    <div class="grid three">
+      <button id="callMic" aria-pressed="false">Mute</button>
+      <button id="callCam" aria-pressed="false">Camera off</button>
+      <button id="callShare" aria-pressed="false">Share screen</button>
+      <button id="callLeave" class="leave">Leave</button>
+    </div>
+  </section>
+
+  <dialog id="helpDialog" class="panel">
+    <h2>Make yourself at home</h2>
+    <ul>
+      <li>Drag to look around, scroll or pinch to zoom.</li>
+      <li>Pick a room below, or take the tour.</li>
+      <li>Some small things can be picked up — they go in your bag.</li>
+    </ul>
+    <form method="dialog"><button class="pill">Got it</button></form>
+  </dialog>
+
+  <script type="module" src="/main.js"></script>
+</body>
+</html>
