@@ -188,6 +188,7 @@ export class Character {
   // Interrupt whatever is running and do fn next.
   command(fn) {
     this.queue.push(fn);
+    if (this.onStairs) { this.interrupted = true; return; } // finish the flight first, then obey (see takeStairs)
     this.path = null;
     for (const p of this.pending) p.reject(CANCEL);
     this.pending.clear();
@@ -358,22 +359,30 @@ export class Character {
     this.play('walk');
     try { await this.wait((done) => { this.path = { way: [[x, z]], done }; }); } finally { this.path = null; }
   }
+  // Once on the stairs he always finishes the flight: being stopped halfway would leave him at stair
+  // height, walking off through the floor. Orders that arrive meanwhile run as soon as he's off.
   async takeStairs(hop) {
     const st = this.api.STAIRS;
-    if (hop.stairs === 'up') {
-      if (!(await this.walkTo(...st.bottom))) return this.blink(hop.to, st.top);
-      this.slope = st;
-      await this.stride(st.x0, st.z); await this.stride(st.x1, st.z); await this.stride(...st.top);
+    const up = hop.stairs === 'up';
+    if (!(await this.walkTo(...(up ? st.bottom : st.top)))) return this.blink(hop.to, up ? st.top : st.bottom);
+    this.onStairs = true;
+    try {
+      if (up) {
+        this.slope = st;
+        await this.stride(st.x0, st.z); await this.stride(st.x1, st.z); await this.stride(...st.top);
+        this.slope = null;
+        this.enter(hop.to);
+      } else {
+        this.enter(hop.to);
+        this.slope = st;
+        await this.stride(st.x1, st.z); await this.stride(st.x0, st.z); await this.stride(...st.bottom);
+      }
+    } finally {
+      this.onStairs = false;
       this.slope = null;
-      this.enter(hop.to);
-    } else {
-      if (!(await this.walkTo(...st.top))) return this.blink(hop.to, st.bottom);
-      this.enter(hop.to);
-      this.slope = st;
-      await this.stride(st.x1, st.z); await this.stride(st.x0, st.z); await this.stride(...st.bottom);
-      this.slope = null;
+      this.root.position.y = 0;
     }
-    this.root.position.y = 0;
+    if (this.interrupted) { this.interrupted = false; this.play('idle'); throw CANCEL; } // now run what was asked
   }
   fadeTo(to) {
     this.mats.forEach((m) => { m.transparent = true; });
@@ -519,6 +528,7 @@ export class Character {
       else { p.x += (dx / d) * step; p.z += (dz / d) * step; }
       if (this.slope) p.y = this.slope.rise * THREE.MathUtils.clamp((p.x - this.slope.x0) / (this.slope.x1 - this.slope.x0), 0, 1);
     }
+    if (!this.slope && p.y !== 0) p.y = 0; // off the stairs means on the floor
     if (this.turnTo !== undefined) {
       let diff = this.turnTo - this.root.rotation.y;
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
