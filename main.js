@@ -27,8 +27,7 @@ camera.position.copy(HOME.target).add(OFFSET);
 const controls = new OrbitControls(camera, renderer.domElement);
 Object.assign(controls, {
   enableDamping: true, enablePan: false, minZoom: 0.45, maxZoom: 4,
-  minPolarAngle: 0.6, maxPolarAngle: 1.2,
-  minAzimuthAngle: Math.PI / 4 - 0.7, maxAzimuthAngle: Math.PI / 4 + 0.7,
+  minPolarAngle: 0.05, maxPolarAngle: 1.5, // from almost straight down to almost eye level
 });
 controls.target.copy(HOME.target);
 
@@ -142,16 +141,21 @@ function box(parent, w, h, d, material, x, y, z) {
 function onWall(g, side, u, y, mesh) {
   if (side === 'back') mesh.position.set(u, y, -S / 2 + 0.012);
   else { mesh.position.set(-S / 2 + 0.012, y, u); mesh.rotation.y = L; }
+  g.userData.decor[side].push(mesh);
   g.add(mesh);
   return mesh;
 }
 const frameMat = mat(0x2a1a12);
-function windowOn(g, side, u, w = 1.1, h = 0.75, y = 0.9) {
+function windowPane(w = 1.1, h = 0.75) {
   const grp = new THREE.Group();
   grp.add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), winMat));
   for (const [bw, bh, bx, by] of [[w + .08, .05, 0, h / 2], [w + .08, .07, 0, -h / 2], [.05, h, -w / 2, 0], [.05, h, w / 2, 0], [.03, h, 0, 0]])
     box(grp, bw, bh, 0.05, frameMat, bx, by, 0.02);
-  return onWall(g, side, u, y, grp);
+  grp.userData.window = true; // hidden while the wall is shared with another room
+  return grp;
+}
+function windowOn(g, side, u, w, h, y = 0.9) {
+  return onWall(g, side, u, y, windowPane(w, h));
 }
 function art(g, side, u, y, w, h, hue) {
   const t = canvasTex(128, 128, (c) => {
@@ -182,17 +186,25 @@ function ceiling(g, x, y, z, power, shadow = false) {
 function neon(g, u) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.0, 0.04),
     new THREE.MeshBasicMaterial({ color: new THREE.Color(0x3d6bff).multiplyScalar(3), toneMapped: false }));
+  m.userData.fixture = true; // the lamp button switches it, so the cutaway must not turn it back on
   onWall(g, 'back', u, 0.8, m);
   const l = new THREE.PointLight(0x3d6bff, 2, 2.5, 1.6);
   l.position.set(u, 0.8, -S / 2 + 0.2);
   l.userData.power = 2;
+  g.userData.decor.back.push(l);
   g.add(l);
   fixtures.push({ bulb: m, light: l });
 }
 
+// The house is a grid of rooms that share walls: cell [x, z, floor], x 0..2 (left..right), z 0..1 (back..front).
+// A hallway runs down the middle column on both floors; most rooms only open onto it.
+const C = S + T, STOREY = H + 0.35;
+const cellPos = ([gx, gz, lv]) => [(gx - 1) * C, lv * STOREY, (gz - 0.5) * C];
+// Stairs in the back hall, climbing along its back wall (+x) to the landing upstairs. Room-local units.
+const STAIRS = { x0: -1.0, x1: 1.0, z: -1.075, width: 0.85, bottom: [-1.27, -1.075], top: [1.25, -1.075], rise: STOREY };
 const ROOMS = {
   lounge: {
-    label: 'Lounge', pos: [1.75, 0, 1.75], wall: 0x23283a, floor: plankTex, call: true,
+    label: 'Lounge', cell: [2, 1, 0], wall: 0x23283a, floor: plankTex, call: true,
     decor(g) {
       windowOn(g, 'back', 0.3, 0.9, 0.6, 0.95);
       art(g, 'left', -0.6, 0.85, 0.5, 0.4, 340);
@@ -201,7 +213,7 @@ const ROOMS = {
     },
   },
   study: {
-    label: 'Study', pos: [1.75, 0.65, -1.75], wall: 0x3a3430, floor: plankTex,
+    label: 'Study', cell: [2, 0, 0], wall: 0x3a3430, floor: plankTex,
     decor(g) {
       windowOn(g, 'back', -0.45, 1.0);
       art(g, 'left', 0.9, 0.85, 0.45, 0.55, 200);
@@ -209,7 +221,7 @@ const ROOMS = {
     },
   },
   bedroom: {
-    label: 'Bedroom', pos: [-1.75, 1.3, -1.75], wall: 0x34323b, floor: plankTex,
+    label: 'Bedroom', cell: [0, 0, 0], wall: 0x34323b, floor: plankTex,
     decor(g) {
       windowOn(g, 'left', -0.3);
       art(g, 'back', 0.1, 1.0, 0.7, 0.4, 20);
@@ -217,14 +229,46 @@ const ROOMS = {
     },
   },
   bath: {
-    label: 'Bath', pos: [-1.75, 0.65, 1.75], wall: 0x2f343a, floor: tileTex,
+    label: 'Bath', cell: [0, 1, 0], wall: 0x2f343a, floor: tileTex,
     decor(g) {
-      windowOn(g, 'back', -0.6, 0.9);
+      windowOn(g, 'left', -0.3, 0.9);
       // dark opening behind the door, visible when it swings open
       onWall(g, 'left', 0.95, 0.64, new THREE.Mesh(new THREE.PlaneGeometry(0.56, 1.24), new THREE.MeshBasicMaterial({ color: 0x050608 })));
       ceiling(g, 0.25, 1.3, -1.3, 1.2);
       ceiling(g, 0, 1.25, 0.2, 2.0, true);
     },
+  },
+  hall: {
+    label: 'Hall', cell: [1, 0, 0], wall: 0x2c2a33, floor: plankTex, hall: true,
+    block: [[STAIRS.x0 - 0.05, STAIRS.x1, -1.5, -0.6]],
+    decor(g) {
+      const sm = mat(0x3b2c22), n = 12, run = (STAIRS.x1 - STAIRS.x0) / n;
+      for (let i = 0; i < n; i++) {
+        const h = ((i + 1) * STAIRS.rise) / n;
+        box(g, run, h, STAIRS.width, sm, STAIRS.x0 + (i + 0.5) * run, h / 2, -S / 2 + STAIRS.width / 2);
+      }
+      art(g, 'left', 0.9, 0.85, 0.4, 0.5, 120);
+      ceiling(g, 0, 1.3, 0.6, 1.0);
+    },
+  },
+  entry: {
+    label: 'Front hall', cell: [1, 1, 0], wall: 0x2c2a33, floor: plankTex, hall: true, tab: false,
+    decor(g) { ceiling(g, 0, 1.3, 0, 1.0); },
+  },
+  landing: {
+    label: 'Landing', cell: [1, 0, 1], wall: 0x2c2a33, floor: plankTex, hall: true,
+    hole: [STAIRS.x1, -0.6], // stairwell: open floor behind z -0.6, left of x1
+    block: [[-1.5, STAIRS.x1, -1.5, -0.5]],
+    decor(g) {
+      const rm = mat(0x3b2c22);
+      box(g, S / 2 + STAIRS.x1, 0.05, 0.05, rm, (STAIRS.x1 - S / 2) / 2, 0.8, -0.6); // railing round the stairwell
+      for (let x = -1.4; x < STAIRS.x1; x += 0.3) box(g, 0.03, 0.8, 0.03, rm, x, 0.4, -0.6);
+      ceiling(g, 0.2, 1.3, 0.4, 1.0);
+    },
+  },
+  upHall: {
+    label: 'Upstairs hall', cell: [1, 1, 1], wall: 0x2c2a33, floor: plankTex, hall: true, tab: false,
+    decor(g) { ceiling(g, 0, 1.3, 0, 1.0); },
   },
 };
 
@@ -238,7 +282,7 @@ const DEFAULT_LAYOUT = {
     ['loungeChair', 0.9, 0.1, { rot: -L, scale: 1.2 }],
     ['cabinetTelevisionDoors', 0.3, -1.36],
     ['speaker', 1.25, -1.3],
-    ['lampSquareFloor', -1.25, -1.2],
+    ['lampSquareFloor', -0.55, -1.3],
     ['sideTableDrawers', -1.3, 1.05, { rot: L }],
     ['lampRoundTable', -1.3, 1.05, { y: 0.38 }],
     ['pottedPlant', 1.2, 1.15, { scale: 1.3 }],
@@ -283,13 +327,39 @@ const DEFAULT_LAYOUT = {
   ],
 };
 
+Object.assign(DEFAULT_LAYOUT, {
+  hall: [
+    ['rugRectangle', 0.1, 0.55, { rot: L, scale: 0.8 }],
+    ['pottedPlant', 1.2, 1.15, { scale: 1.2 }],
+    ['bench', -1.15, 0.9, { rot: L }],
+  ],
+  entry: [
+    ['rugDoormat', 0, 1.2],
+    ['rugRectangle', 0, 0.1, { rot: L, scale: 0.8 }],
+    ['coatRackStanding', 1.25, 1.2],
+    ['sideTable', -1.25, -1.15],
+    ['lampSquareTable', -1.25, -1.15, { y: 0.42 }],
+    ['plantSmall1', -1.25, 1.2, { scale: 1.6 }],
+  ],
+  landing: [
+    ['pottedPlant', -1.2, 1.15, { scale: 1.2 }],
+    ['rugRectangle', 0, 0.45, { rot: L, scale: 0.7 }],
+  ],
+  upHall: [
+    ['rugRectangle', 0, 0, { rot: L, scale: 0.8 }],
+    ['bookcaseOpen', 1.3, 1.25, { rot: Math.PI }],
+    ['pottedPlant', -1.2, 1.2, { scale: 1.2 }],
+  ],
+});
+
 // Roommates are shared by everyone through the server (/state, see server/state.js) and edited under People.
 // This list is only used when the site is opened without that server (e.g. plain static hosting).
 const FALLBACK_ROOMMATES = [
   { id: 'markoos', name: 'Markoos', link: 'https://artiaga-portfolio.pages.dev/' },
   { id: 'roommate', name: 'Roommate', link: '' },
 ];
-const SLOTS = [[3, -1], [-1, 3], [3, -3], [-3, 3]]; // grid cells around the original 2x2 house
+// Upstairs bedrooms either side of the hall. Roommates take them in order; the rest are spare bedrooms.
+const SLOTS = [[0, 0, 1], [2, 0, 1], [0, 1, 1], [2, 1, 1]];
 const WALLS = [0x2e3340, 0x3a2f36, 0x2f3a34, 0x3b3528];
 const ROOMMATE_LAYOUT = [
   ['bedSingle', -0.85, -0.7, { rot: L }],
@@ -302,60 +372,155 @@ const ROOMMATE_LAYOUT = [
   ['pottedPlant', 1.2, 1.15, { scale: 1.3 }],
 ];
 const defaultLayout = (key) => DEFAULT_LAYOUT[key] ?? ROOMMATE_LAYOUT;
-const slotPos = ([gx, gz]) => [gx * 1.75, 0.325 * (2 - gx - gz), gz * 1.75]; // same stepped terraces as the first four
 const BASE_ROOMS = Object.keys(ROOMS);
 
 const rooms = {};
 function createRoom(key) {
   const def = ROOMS[key];
   const g = new THREE.Group();
-  g.position.set(...def.pos);
-  g.userData = { key, items: [] };
-  box(g, S + T, 0.35, S + T, slabMat, -T / 2, -0.175, -T / 2);
-  box(g, S, 0.02, S, mat(0xffffff, { map: def.floor, roughness: 0.6 }), 0, 0.01, 0);
-  const wm = mat(def.wall);
-  box(g, S + T, H, T, wm, -T / 2, H / 2, -S / 2 - T / 2);
-  box(g, T, H, S, wm, -S / 2 - T / 2, H / 2, 0);
+  g.position.set(...cellPos(def.cell));
+  g.userData = { key, items: [], walls: {}, decor: { left: [], back: [] }, wallMat: mat(def.wall) };
+  const fm = mat(0xffffff, { map: def.floor, roughness: 0.6 }), e = S / 2, b = -S / 2 - T;
+  // floor as rectangles [x0, x1, z0, z1]; a stairwell leaves the back-left part open
+  const parts = def.hole ? [[b, e, def.hole[1], e], [def.hole[0], e, b, def.hole[1]]] : [[b, e, b, e]];
+  for (const [x0, x1, z0, z1] of parts) {
+    box(g, x1 - x0, 0.35, z1 - z0, slabMat, (x0 + x1) / 2, -0.175, (z0 + z1) / 2);
+    box(g, Math.min(x1, e) - Math.max(x0, -e), 0.02, Math.min(z1, e) - Math.max(z0, -e), fm, (Math.max(x0, -e) + Math.min(x1, e)) / 2, 0.01, (Math.max(z0, -e) + Math.min(z1, e)) / 2);
+  }
   def.decor(g);
   scene.add(g);
   rooms[key] = g;
 }
 BASE_ROOMS.forEach(createRoom);
 
+// ---------- walls, doorways, stairs ----------
+// Each room owns its left and back walls; right/front walls exist only on the outside of the house
+// (inside, the neighbour's left/back wall is the shared one). Rebuilt whenever roommates move in or out.
+const SIDES = { left: [-1, 0], back: [0, -1], right: [1, 0], front: [0, 1] };
+const cellKey = ([x, z, lv]) => `${x},${z},${lv}`;
+const roomAt = () => new Map(Object.keys(rooms).map((k) => [cellKey(ROOMS[k].cell), k]));
+const neighbour = (at, key, side) => {
+  const [x, z, lv] = ROOMS[key].cell, [dx, dz] = SIDES[side];
+  return at.get(cellKey([x + dx, z + dz, lv]));
+};
+// Doorway centres (room-local x for back walls, z for side walls), where the default furniture leaves a gap on both sides.
+// Rooms open onto the hall only; walls between two hall cells are left out so the hallway runs through.
+const DOORS = {
+  '1,0,0:left': 0.3, '2,0,0:left': 0.5, '1,1,0:left': -0.85, '2,1,0:left': -0.95, '1,1,0:front': 0, // ground floor + front door
+  '1,0,1:left': 0.15, '2,0,1:left': 0.15, '1,1,1:left': 0.15, '2,1,1:left': 0.15, // upstairs bedrooms
+};
+const doorFor = (cell, side) => DOORS[`${cellKey(cell)}:${side}`];
+const DW = 0.62, DH = 1.08;
+// A wall along local x (inside face = local +z) with an optional doorway at d. `tall` parts hide when it is lowered.
+function wallMesh(wm, d, withWindow) {
+  const grp = new THREE.Group(), len = S + 2 * T;
+  grp.userData.tall = [];
+  const seg = (a, b) => b - a > 0.01 && box(grp, b - a, H, T, wm, (a + b) / 2, H / 2, 0);
+  if (d === undefined) seg(-len / 2, len / 2);
+  else {
+    seg(-len / 2, d - DW / 2); seg(d + DW / 2, len / 2);
+    grp.userData.tall.push(box(grp, DW, H - DH, T, wm, d, (H + DH) / 2, 0));
+    // shown when a doorway leads outside, so it reads as a shut door
+    const dark = new THREE.Mesh(new THREE.PlaneGeometry(DW, DH), new THREE.MeshBasicMaterial({ color: 0x050608, side: THREE.DoubleSide }));
+    dark.position.set(d, DH / 2, 0);
+    grp.userData.dark = dark; grp.add(dark);
+  }
+  if (withWindow) { const w = windowPane(); w.position.set(0, 0.9, T / 2 + 0.012); grp.add(w); grp.userData.tall.push(w); }
+  return grp;
+}
+const WALL_AT = { left: [-1, 0, L, -1], right: [1, 0, -L, 1], back: [0, -1, 0, 1], front: [0, 1, Math.PI, -1] }; // x, z, rotation, door sign
+function buildWalls(key, at) {
+  const g = rooms[key], u = g.userData, cell = ROOMS[key].cell;
+  for (const w of Object.values(u.walls)) w.removeFromParent();
+  u.walls = {};
+  for (const side of Object.keys(SIDES)) {
+    const other = neighbour(at, key, side), outside = !other;
+    if (!outside && (side === 'right' || side === 'front')) continue; // the neighbour's wall
+    if (other && ROOMS[key].hall && ROOMS[other].hall) continue; // the hallway carries on
+    const door = doorFor(cell, side);
+    const [x, z, rot, sign] = WALL_AT[side], off = S / 2 + T / 2;
+    const w = wallMesh(u.wallMat, door === undefined ? undefined : door * sign, outside && (side === 'right' || side === 'front') && door === undefined);
+    w.position.set(x * off, 0, z * off);
+    w.rotation.y = rot;
+    w.userData.door = door;
+    g.add(w);
+    u.walls[side] = w;
+  }
+}
+// Walking routes between rooms: through doorways and open hall, plus the stairs. Positions are room-local.
+const IN = S / 2 - 0.3; // a step inside the room from the wall
+function links(at) {
+  const out = new Map(Object.keys(rooms).map((k) => [k, []]));
+  for (const k of Object.keys(rooms)) for (const side of ['left', 'back']) {
+    const other = neighbour(at, k, side), w = rooms[k].userData.walls[side];
+    if (!other || (w && w.userData.door === undefined)) continue;
+    const u = w ? w.userData.door : 0, edge = S / 2 + T / 2;
+    const p = (a) => (side === 'left' ? [a, u] : [u, a]); // a = position across the wall
+    out.get(k).push({ to: other, a: p(-IN), mid: p(-edge), b: p(IN) });
+    out.get(other).push({ to: k, a: p(IN), mid: p(edge), b: p(-IN) });
+  }
+  const lo = at.get('1,0,0'), hi = at.get('1,0,1');
+  if (lo && hi) { out.get(lo).push({ to: hi, stairs: 'up' }); out.get(hi).push({ to: lo, stairs: 'down' }); }
+  return out;
+}
+// Shortest list of hops from one room to another (breadth-first), or null.
+function route(from, to) {
+  const g = links(roomAt()), prev = new Map([[from, null]]), q = [from];
+  while (q.length) {
+    const k = q.shift();
+    if (k === to) break;
+    for (const h of g.get(k) ?? []) if (!prev.has(h.to)) { prev.set(h.to, [k, h]); q.push(h.to); }
+  }
+  if (!prev.has(to)) return null;
+  const hops = [];
+  for (let k = to; prev.get(k); k = prev.get(k)[0]) hops.unshift(prev.get(k)[1]);
+  return hops;
+}
+function buildAllWalls() {
+  const at = roomAt();
+  for (const k of Object.keys(rooms)) buildWalls(k, at);
+}
+buildAllWalls();
+
 // Frame the whole house: centre on the rooms, zoom out by how far they spread across the screen.
 function frameHome(jump) {
   const ps = Object.values(rooms).map((g) => g.position);
-  const spread = Math.max(...ps.map((p) => Math.abs(p.x - p.z) / Math.SQRT2)) + 2.2;
-  HOME.target.set(ps.reduce((s, p) => s + p.x, 0) / ps.length, 0.9, ps.reduce((s, p) => s + p.z, 0) / ps.length);
+  const top = Math.max(...ps.map((p) => p.y));
+  const spread = Math.max(...ps.map((p) => Math.abs(p.x - p.z) / Math.SQRT2)) + 2.2 + top * 0.45;
+  HOME.target.set(ps.reduce((s, p) => s + p.x, 0) / ps.length, 0.9 + top / 2, ps.reduce((s, p) => s + p.z, 0) / ps.length);
   HOME.zoom = Math.min(1, 4.7 / spread);
   if (jump) { controls.target.copy(HOME.target); camera.position.copy(HOME.target).add(OFFSET); camera.zoom = HOME.zoom; camera.updateProjectionMatrix(); }
   else if (state.room === 'all') flyTo(HOME.target, HOME.zoom);
 }
 
-// Brings the roommate rooms in line with the shared list: add new ones, move/rename existing, remove gone ones.
+// Fills the upstairs bedrooms from the shared roommate list (spare bedrooms for the rest):
+// add new rooms, move/rename existing ones, remove gone ones.
 async function applyRoommates(list) {
   list = list.slice(0, SLOTS.length);
-  const ids = list.map((m) => m.id);
-  for (const key of Object.keys(ROOMS)) if (ROOMS[key].owner && !ids.includes(key)) removeRoom(key);
+  const want = SLOTS.map((_, i) => (list[i] ? { key: list[i].id, owner: list[i], label: `${list[i].name}'s room` } : { key: `spare-${i}`, label: `Bedroom ${i - list.length + 2}` }));
+  const keys = want.map((w) => w.key);
+  for (const key of Object.keys(ROOMS)) if (ROOMS[key].slot && !keys.includes(key)) removeRoom(key);
   const fresh = [];
-  list.forEach((m, i) => {
-    if (ROOMS[m.id]) {
-      Object.assign(ROOMS[m.id].owner, m);
-      ROOMS[m.id].label = `${m.name}'s room`;
-      rooms[m.id].position.set(...slotPos(SLOTS[i]));
+  want.forEach(({ key, owner, label }, i) => {
+    if (ROOMS[key]) {
+      if (owner) Object.assign(ROOMS[key].owner, owner);
+      ROOMS[key].label = label;
+      ROOMS[key].cell = SLOTS[i];
+      rooms[key].position.set(...cellPos(SLOTS[i]));
     } else {
-      ROOMS[m.id] = {
-        label: `${m.name}'s room`, owner: { ...m }, wall: WALLS[i], floor: plankTex, pos: slotPos(SLOTS[i]),
+      ROOMS[key] = {
+        label, owner: owner && { ...owner }, slot: true, wall: WALLS[i], floor: plankTex, cell: SLOTS[i],
         decor(g) {
           windowOn(g, 'left', -0.3);
           art(g, 'back', -0.6, 1.0, 0.6, 0.4, 40 + i * 70);
           ceiling(g, 0, 1.25, 0.2, 2.0, true);
         },
       };
-      createRoom(m.id);
-      fresh.push(m.id);
+      createRoom(key);
+      fresh.push(key);
     }
   });
+  buildAllWalls();
   frameHome(false);
   renderRoomLists();
   const saved = loadSaved();
@@ -552,7 +717,7 @@ function updateAudio() {
 // ---------- camera moves ----------
 let tween = null;
 function flyTo(target, zoom) {
-  tween = { t: 0, fromT: controls.target.clone(), toT: target.clone(), fromP: camera.position.clone(), toP: target.clone().add(OFFSET), fromZ: camera.zoom, toZ: zoom };
+  tween = { t: 0, fromT: controls.target.clone(), toT: target.clone(), fromP: camera.position.clone(), toP: target.clone().add(camera.position.clone().sub(controls.target)), fromZ: camera.zoom, toZ: zoom }; // keeps the angle you turned to
 }
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 function stepTween(dt) {
@@ -569,7 +734,8 @@ function stepTween(dt) {
 let TABS = [];
 // Room tabs + the "Your room" select; labels come from other people, so text only, never HTML.
 function renderRoomLists() {
-  TABS = [['all', 'All rooms'], ...Object.entries(ROOMS).map(([k, r]) => [k, r.label])];
+  const listed = Object.entries(ROOMS).filter(([, r]) => r.tab !== false);
+  TABS = [['all', 'All rooms'], ...listed.map(([k, r]) => [k, r.label])];
   $('tabs').replaceChildren(...TABS.map(([key, label]) => {
     const b = document.createElement('button');
     b.textContent = label; b.dataset.key = key;
@@ -578,8 +744,29 @@ function renderRoomLists() {
     return b;
   }));
   const sel = $('roomSel'), keep = sel.value;
-  sel.replaceChildren(...Object.entries(ROOMS).map(([k, r]) => new Option(r.label, k)));
+  sel.replaceChildren(...listed.map(([k, r]) => new Option(r.label, k)));
   sel.value = ROOMS[keep] ? keep : 'lounge';
+}
+// Runs every frame, so it follows the camera as you turn the house. Walls facing the camera drop to a
+// low edge: outside walls always, a shared wall only when it stands between you and the room you're
+// looking at. Looking into a room also hides the floors above it, like lifting the lid off a dollhouse.
+const LOW = 0.3, view = new V3();
+function cutaway() {
+  const f = state.room === 'all' ? null : state.room;
+  const fl = f ? ROOMS[f].cell[2] : Infinity;
+  const at = roomAt();
+  view.subVectors(camera.position, controls.target);
+  for (const [k, g] of Object.entries(rooms)) {
+    g.visible = ROOMS[k].cell[2] <= fl;
+    for (const [side, w] of Object.entries(g.userData.walls)) {
+      const [nx, nz] = SIDES[side], other = neighbour(at, k, side);
+      const low = nx * view.x + nz * view.z > 0 ? !other || f === k : !!other && f === other;
+      w.scale.y = low ? LOW : 1;
+      w.userData.tall.forEach((t) => (t.visible = !low));
+      if (w.userData.dark) w.userData.dark.visible = !low && !other;
+      for (const d of g.userData.decor[side] ?? []) d.visible = !low && !(d.userData.window && other) && !(d.userData.fixture && !state.lights);
+    }
+  }
 }
 function focus(key) {
   state.room = key;
@@ -811,7 +998,7 @@ let downAt = null, drag = null;
 function pick(e, onlyRoom) {
   ptr.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ptr, camera);
-  const pool = (onlyRoom ? rooms[onlyRoom].userData.items : allItems()).filter((w) => w.visible);
+  const pool = (onlyRoom ? rooms[onlyRoom].userData.items : allItems()).filter((w) => w.visible && rooms[w.userData.room].visible);
   const h = ray.intersectObjects(pool, true)[0];
   let o = h?.object;
   while (o && !o.userData.item) o = o.parent;
@@ -1019,6 +1206,13 @@ function toast(msg) {
 }
 
 $('mode').onclick = () => { state.night = !state.night; applyMode(); };
+const turn = (dir) => {
+  stopTour();
+  const off = camera.position.clone().sub(controls.target).applyAxisAngle(new V3(0, 1, 0), dir * L);
+  tween = { t: 0, fromT: controls.target.clone(), toT: controls.target.clone(), fromP: camera.position.clone(), toP: controls.target.clone().add(off), fromZ: camera.zoom, toZ: camera.zoom };
+};
+$('turnL').onclick = () => turn(-1);
+$('turnR').onclick = () => turn(1);
 $('lights').onclick = () => { state.lights = !state.lights; applyMode(); sfx('switch_002'); };
 $('rain').onclick = () => { state.rain = !state.rain; applyMode(); updateAudio(); };
 $('sound').onclick = () => { state.sound = !state.sound; updateAudio(); };
@@ -1087,7 +1281,7 @@ setInterval(() => { const c = person(); if (c && state.mode === 'people') $('cha
 
 async function startPeople() {
   const saved = loadPeople();
-  const api = { rooms, ROOMS, state, act, moveItem, save, sfx, human };
+  const api = { rooms, ROOMS, state, act, moveItem, save, sfx, human, route, STAIRS };
   for (const def of CHARACTERS) {
     const c = await new Character(api, def, saved[def.id]).load();
     c.placeIn(def.home);
@@ -1110,6 +1304,7 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
   stepTween(dt);
+  cutaway();
   for (const c of people) c.update(dt, camera);
   placeLinkCard();
   if (follow && !tween) {

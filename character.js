@@ -139,6 +139,7 @@ export class Character {
   placeIn(key, x = 0.6, z = 0.9) {
     this.api.rooms[key].add(this.root);
     const [fx, fz] = this.nearestFree(this.grid(key), x, z);
+    this.slope = null;
     this.root.position.set(fx, 0, fz);
     this.root.rotation.y = CAMERA_HEADING;
   }
@@ -197,6 +198,8 @@ export class Character {
       const x = -S / 2 + (i + 0.5) * CELL, z = -S / 2 + (j + 0.5) * CELL;
       if (x < -S / 2 + edge || x > S / 2 - edge || z < -S / 2 + edge || z > S / 2 - edge) g[i * N + j] = 1;
     }
+    for (const [x0, x1, z0, z1] of this.api.ROOMS[key].block ?? []) // stairs, stairwell
+      for (let i = Character.cell(x0); i <= Character.cell(x1); i++) for (let j = Character.cell(z0); j <= Character.cell(z1); j++) g[i * N + j] = 1;
     const box = new THREE.Box3();
     for (const w of room.userData.items) {
       if (!w.visible || w.position.y > 0.3) continue;
@@ -266,7 +269,7 @@ export class Character {
     const [sx, sz] = this.nearestFree(g, p.x, p.z);
     const [tx, tz] = this.nearestFree(g, x, z);
     const cells = Character.astar(g, Character.cell(sx), Character.cell(sz), Character.cell(tx), Character.cell(tz));
-    if (!cells) return;
+    if (!cells) return false;
     // string-pull the cell path into a few straight segments
     const pts = cells.map(([i, j]) => [Character.center(i), Character.center(j)]);
     pts[pts.length - 1] = [tx, tz];
@@ -277,7 +280,8 @@ export class Character {
       for (let m = pts.length - 1; m > k + 1; m--) if (Character.clear(g, from[0], from[1], pts[m][0], pts[m][1])) { far = m; break; }
       way.push(pts[far]); from = pts[far]; k = far;
     }
-    if (!way.length || Math.hypot(tx - p.x, tz - p.z) < 0.05) return;
+    const reached = Math.hypot(tx - x, tz - z) < 0.2; // nearestFree moved the goal: something stands there
+    if (!way.length || Math.hypot(tx - p.x, tz - p.z) < 0.05) return reached;
     this.play('walk');
     try {
       await this.wait((done) => { this.path = { way, done }; });
@@ -285,6 +289,7 @@ export class Character {
       this.path = null;
       this.play('idle');
     }
+    return reached;
   }
 
   face(x, z) { this.turnTo = Math.atan2(x - this.root.position.x, z - this.root.position.z); }
@@ -309,13 +314,52 @@ export class Character {
     await this.sleep(0.8);
   }
 
+  // Walks there through the doorways, hallway and stairs (see route() in main.js).
   async goToRoom(key) {
     if (key === this.room) return;
     this.doing = `heading to the ${this.api.ROOMS[key].label.toLowerCase()}`;
-    await this.walkTo(1.2, 1.2); // rooms open toward the camera; slip out the front corner
+    for (const hop of this.api.route(this.room, key) ?? [{ to: key }]) {
+      if (hop.stairs) await this.takeStairs(hop);
+      else if (hop.a && (await this.walkTo(...hop.a))) {
+        await this.stride(...hop.mid);
+        this.enter(hop.to);
+        await this.stride(...hop.b);
+      } else await this.blink(hop.to, hop.b); // no way through (furniture in the doorway): fade across instead
+    }
+    this.play('idle');
+  }
+  async blink(key, at = [0.6, 0.9]) {
     await this.fadeTo(0);
-    this.placeIn(key, 1.2, 1.2);
+    this.placeIn(key, ...at);
     await this.fadeTo(1);
+  }
+  // Moves into another room's group without moving in the world.
+  enter(key) {
+    const room = this.api.rooms[key], wp = this.worldPos();
+    room.add(this.root);
+    this.root.position.copy(room.worldToLocal(wp));
+  }
+  // Straight-line walk, ignoring the grid (doorways, stairs).
+  async stride(x, z) {
+    this.play('walk');
+    try { await this.wait((done) => { this.path = { way: [[x, z]], done }; }); } finally { this.path = null; }
+  }
+  async takeStairs(hop) {
+    const st = this.api.STAIRS;
+    if (hop.stairs === 'up') {
+      if (!(await this.walkTo(...st.bottom))) return this.blink(hop.to, st.top);
+      this.slope = st;
+      await this.stride(st.x0, st.z); await this.stride(st.x1, st.z); await this.stride(...st.top);
+      this.slope = null;
+      this.enter(hop.to);
+    } else {
+      if (!(await this.walkTo(...st.top))) return this.blink(hop.to, st.bottom);
+      this.enter(hop.to);
+      this.slope = st;
+      await this.stride(st.x1, st.z); await this.stride(st.x0, st.z); await this.stride(...st.bottom);
+      this.slope = null;
+    }
+    this.root.position.y = 0;
   }
   fadeTo(to) {
     this.mats.forEach((m) => { m.transparent = true; });
@@ -417,6 +461,7 @@ export class Character {
       this.turnTo = Math.atan2(dx, dz);
       if (d <= step) { p.x = tx; p.z = tz; this.path.way.shift(); if (!this.path.way.length) this.path.done(); }
       else { p.x += (dx / d) * step; p.z += (dz / d) * step; }
+      if (this.slope) p.y = this.slope.rise * THREE.MathUtils.clamp((p.x - this.slope.x0) / (this.slope.x1 - this.slope.x0), 0, 1);
     }
     if (this.turnTo !== undefined) {
       let diff = this.turnTo - this.root.rotation.y;
@@ -450,7 +495,7 @@ const ACTIVITIES = [
   {
     id: 'visit', score: (c) => 0.12 + c.t.curious * 0.3,
     run: async (c) => {
-      const key = pick(Object.keys(c.api.rooms).filter((k) => k !== c.room));
+      const key = pick(Object.keys(c.api.rooms).filter((k) => k !== c.room && !c.api.ROOMS[k].hall));
       c.say(`Off to the ${c.api.ROOMS[key].label.toLowerCase()}.`);
       await c.goToRoom(key);
     },
