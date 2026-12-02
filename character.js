@@ -122,7 +122,11 @@ export class Character {
     this.bubble = document.createElement('div');
     this.bubble.className = 'bubble';
     this.bubble.hidden = true;
-    document.body.append(this.bubble);
+    this.tag = document.createElement('div');
+    this.tag.className = 'tag';
+    this.tag.textContent = this.name;
+    this.tag.style.setProperty('--tint', `#${new THREE.Color(this.def.tint ?? 0xf0a85a).getHexString()}`);
+    document.body.append(this.bubble, this.tag);
     return this;
   }
 
@@ -478,6 +482,7 @@ export class Character {
       await this.walkTo(op.x + 0.5, op.z + 0.35);
       this.face(op.x, op.z); o.face(this.root.position.x, this.root.position.z);
       this.doing = `chatting with ${o.name}`;
+      this.play('wave').catch(() => {}); o.play('wave').catch(() => {}); // interrupted waves just stop
       for (const [who, line] of dialogue(this, o)) {
         (who ? o : this).say(line, 3);
         await this.sleep(2.8);
@@ -533,10 +538,16 @@ export class Character {
       this.api.moveItem(m.w, THREE.MathUtils.lerp(m.from[0], m.to[0], k), THREE.MathUtils.lerp(m.from[1], m.to[1], k), THREE.MathUtils.lerp(m.from[2], m.to[2], k));
       if (m.t === 1) { this.moving = null; m.done(); }
     }
-    if (!this.bubble.hidden) {
-      const v = this.worldPos().add(new V3(0, HEIGHT + 0.12, 0)).project(camera);
-      this.bubble.style.transform = `translate(-50%, -100%) translate(${(v.x + 1) / 2 * innerWidth}px, ${(1 - v.y) / 2 * innerHeight}px)`;
-    }
+    // name tag over the head, speech bubble above it; both hide when his floor is hidden by the cutaway
+    const shown = !!this.root.parent?.visible;
+    const toScreen = (el, up) => {
+      const v = this.worldPos().add(new V3(0, up, 0)).project(camera);
+      el.style.transform = `translate(-50%, -100%) translate(${(v.x + 1) / 2 * innerWidth}px, ${(1 - v.y) / 2 * innerHeight}px)`;
+    };
+    this.tag.hidden = !shown;
+    if (shown) toScreen(this.tag, HEIGHT + 0.08);
+    if (!this.bubble.hidden && shown) toScreen(this.bubble, HEIGHT + 0.08);
+    this.bubble.style.visibility = shown ? '' : 'hidden';
   }
 }
 

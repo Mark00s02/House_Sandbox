@@ -1064,6 +1064,8 @@ function openCharMenu(c) {
   menuFor = c;
   $('charMenuWho').textContent = c.name;
   $('menuControl').textContent = steering === c ? 'Let go' : 'Control';
+  $('menuInteract').hidden = !steering || steering === c;
+  $('menuInteract').textContent = steering && steering !== c ? `${steering.name}: go talk to ${c.name}` : 'Interact';
   $('charMenu').hidden = false;
 }
 function placeCharMenu() {
@@ -1074,6 +1076,13 @@ $('menuClose').onclick = () => ($('charMenu').hidden = true);
 $('menuWave').onclick = () => { poke(menuFor); $('charMenu').hidden = true; };
 $('menuControl').onclick = () => { steer(steering === menuFor ? null : menuFor); $('charMenu').hidden = true; };
 $('menuChat').onclick = () => { openChat(menuFor); $('charMenu').hidden = true; };
+// The one you're steering walks over to the clicked character, they greet each other and chat.
+$('menuInteract').onclick = () => {
+  const a = steering, o = menuFor;
+  $('charMenu').hidden = true;
+  if (o.talking || o.chatting) return a.say(`${o.name} looks busy.`);
+  a.command(() => a.talkTo(o));
+};
 
 // Steering: he stops doing his own thing; clicking the floor walks him there (across rooms and stairs),
 // clicking furniture makes him go and use it. The camera follows him.

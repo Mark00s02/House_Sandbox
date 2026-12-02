@@ -148,6 +148,7 @@ body.panel-open .caption { display: none; }
 /* ---- character menu, steering, chat ---- */
 .menu { width: min(260px, calc(100vw - 32px)); }
 .menu .grid.three { margin-top: .7rem; }
+.menu .act { margin-top: .5rem; font-size: .75rem; }
 .steer { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); z-index: 4; font-family: "DM Sans", system-ui, sans-serif; }
 .steer b { color: var(--accent); font-weight: 500; }
 .steer .link { margin-left: .6rem; font-size: .8rem; text-decoration: underline; }
@@ -163,3 +164,13 @@ body.panel-open .caption { display: none; }
 .chat-form button:disabled { opacity: .5; }
 .hint.tight:empty { display: none; }
 @media (max-width: 640px) { .chat { right: 8px; left: 8px; width: auto; bottom: 8px; } .steer { bottom: 180px; white-space: normal; text-align: center; } }
+
+/* name tag above each character (positioned by character.js) */
+.tag {
+  position: fixed; left: 0; top: 0; z-index: 2; pointer-events: none; white-space: nowrap;
+  font-family: "DM Sans", system-ui, sans-serif; font-size: .68rem; color: var(--ink);
+  background: var(--glass); border: 1px solid var(--line); border-radius: 999px; padding: .15rem .55rem .15rem .45rem;
+  backdrop-filter: blur(6px);
+}
+.tag::before { content: ""; display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; background: var(--tint); margin-right: .35rem; vertical-align: .05rem; }
+.bubble { margin-top: -26px; } /* sits above the name tag */
