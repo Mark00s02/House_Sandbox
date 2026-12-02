@@ -385,7 +385,8 @@ function createRoom(key) {
   const parts = def.hole ? [[b, e, def.hole[1], e], [def.hole[0], e, b, def.hole[1]]] : [[b, e, b, e]];
   for (const [x0, x1, z0, z1] of parts) {
     box(g, x1 - x0, 0.35, z1 - z0, slabMat, (x0 + x1) / 2, -0.175, (z0 + z1) / 2);
-    box(g, Math.min(x1, e) - Math.max(x0, -e), 0.02, Math.min(z1, e) - Math.max(z0, -e), fm, (Math.max(x0, -e) + Math.min(x1, e)) / 2, 0.01, (Math.max(z0, -e) + Math.min(z1, e)) / 2);
+    g.userData.floor ??= [];
+    g.userData.floor.push(box(g, Math.min(x1, e) - Math.max(x0, -e), 0.02, Math.min(z1, e) - Math.max(z0, -e), fm, (Math.max(x0, -e) + Math.min(x1, e)) / 2, 0.01, (Math.max(z0, -e) + Math.min(z1, e)) / 2));
   }
   def.decor(g);
   scene.add(g);
@@ -1045,7 +1046,9 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   ptr.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ptr, camera);
   const who = ray.intersectObjects(people.map((c) => c.hitbox))[0]?.object.userData.character;
-  if (who) return poke(who);
+  if (who) return openCharMenu(who);
+  $('charMenu').hidden = true;
+  if (steering) return steerTo(e);
   const hit = pick(e);
   if (!hit?.w.userData.kind) return;
   if (panelOpen()) {
@@ -1054,6 +1057,102 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   }
   act(hit.w, true);
 });
+
+// ---------- characters: click menu, steering, chat ----------
+let menuFor = null, steering = null, chatWith = null;
+function openCharMenu(c) {
+  menuFor = c;
+  $('charMenuWho').textContent = c.name;
+  $('menuControl').textContent = steering === c ? 'Let go' : 'Control';
+  $('charMenu').hidden = false;
+}
+function placeCharMenu() {
+  if ($('charMenu').hidden || !menuFor) return;
+  placeAbove($('charMenu'), menuFor.worldPos().add(new V3(0, 1.15, 0)));
+}
+$('menuClose').onclick = () => ($('charMenu').hidden = true);
+$('menuWave').onclick = () => { poke(menuFor); $('charMenu').hidden = true; };
+$('menuControl').onclick = () => { steer(steering === menuFor ? null : menuFor); $('charMenu').hidden = true; };
+$('menuChat').onclick = () => { openChat(menuFor); $('charMenu').hidden = true; };
+
+// Steering: he stops doing his own thing; clicking the floor walks him there (across rooms and stairs),
+// clicking furniture makes him go and use it. The camera follows him.
+function steer(c) {
+  if (steering) steering.controlled = false;
+  steering = c;
+  $('steerHud').hidden = !c;
+  if (!c) { follow = null; return; }
+  c.controlled = true;
+  c.command(async () => { c.play('idle'); c.faceCamera(); c.say('Where to?'); });
+  $('steerWho').textContent = c.name;
+  follow = c;
+  flyTo(c.worldPos().add(new V3(0, 0.5, 0)), 2.1);
+}
+$('steerStop').onclick = () => steer(null);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && steering) steer(null); });
+function steerTo(e) {
+  const c = steering, hit = pick(e);
+  if (hit) {
+    const w = hit.w;
+    return c.command(async () => { await c.goToRoom(w.userData.room); if (w.userData.kind) await c.use(w); else await c.goTo(w); });
+  }
+  const floors = Object.values(rooms).filter((g) => g.visible).flatMap((g) => g.userData.floor);
+  const f = ray.intersectObjects(floors)[0];
+  if (!f) return;
+  const g = f.object.parent, p = g.worldToLocal(f.point.clone());
+  c.command(async () => { await c.goToRoom(g.userData.key); await c.walkTo(p.x, p.z); });
+}
+
+// Chat: replies come from Claude through the server (server/chat.js); without it, simple canned replies.
+let offline = false;
+function openChat(c) {
+  chatWith = c;
+  c.history ??= [];
+  c.chatting = true;
+  c.command(async () => { c.play('idle'); c.faceCamera(); });
+  $('chatWho').textContent = `Chatting with ${c.name}`;
+  $('chatLog').replaceChildren(...c.history.map(chatLine));
+  $('chat').hidden = false;
+  $('chatInput').focus();
+}
+function chatLine({ role, content }) {
+  const p = document.createElement('p');
+  p.className = role === 'user' ? 'me' : 'them';
+  p.textContent = content; // character replies are model output, shown as text only
+  return p;
+}
+function closeChat() {
+  if (chatWith) chatWith.chatting = false;
+  chatWith = null;
+  $('chat').hidden = true;
+}
+$('chatClose').onclick = closeChat;
+$('chatForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const c = chatWith, message = $('chatInput').value.trim();
+  if (!c || !message) return;
+  $('chatInput').value = '';
+  const add = (m) => { c.history.push(m); $('chatLog').append(chatLine(m)); $('chatLog').scrollTop = 1e9; };
+  add({ role: 'user', content: message });
+  $('chatSend').disabled = true;
+  c.say('…', 30);
+  let reply = null;
+  if (!offline) {
+    try {
+      const r = await fetch('/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: c.name, bio: c.bio, traits: c.t, room: ROOMS[c.room]?.label, history: c.history.slice(0, -1), message }) });
+      if (r.ok) reply = (await r.json()).reply;
+      else if (r.status === 503 || r.status === 404) offline = true;
+      else $('chatNote').textContent = r.status === 429 ? 'Lots of chatting right now. Try again in a minute.' : 'Could not reach the chat service.';
+    } catch { offline = true; }
+    if (offline) $('chatNote').textContent = 'Claude is not connected on the server, so replies are simple canned ones. Set ANTHROPIC_API_KEY where the server runs and restart it to turn it on.';
+  }
+  reply ??= c.reply(message);
+  add({ role: 'assistant', content: reply });
+  c.say(reply, Math.min(10, 2 + reply.length / 15));
+  $('chatSend').disabled = false;
+  $('chatInput').focus();
+};
 
 // ---------- roommate links ----------
 let linkAnchor = null;
@@ -1072,7 +1171,10 @@ $('linkClose').onclick = () => ($('linkCard').hidden = true);
 function placeLinkCard() {
   const card = $('linkCard');
   if (card.hidden || !linkAnchor) return;
-  const v = linkAnchor.getWorldPosition(new V3()).add(new V3(0, 0.25, 0)).project(camera);
+  placeAbove(card, linkAnchor.getWorldPosition(new V3()).add(new V3(0, 0.25, 0)));
+}
+function placeAbove(card, world) {
+  const v = world.project(camera);
   const x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight;
   const w = card.offsetWidth, h = card.offsetHeight;
   const left = THREE.MathUtils.clamp(x - w / 2, 16, innerWidth - w - 16);
@@ -1241,7 +1343,7 @@ function renderPerson() {
   $('charBio').value = c.bio;
   $('traits').innerHTML = TRAITS.map(([k, label]) =>
     `<label class="trait"><span>${label}</span><input type="range" min="0" max="100" value="${Math.round(c.t[k] * 100)}" data-trait="${k}"></label>`).join('');
-  $('charPause').textContent = c.paused ? '▷ Let him live' : '❚❚ Pause';
+  $('charPause').textContent = c.paused ? '▷ Carry on' : '❚❚ Pause';
   $('charFollow').setAttribute('aria-pressed', follow === c);
 }
 function poke(c) {
@@ -1269,7 +1371,7 @@ $('charWave').onclick = () => poke(person());
 $('charArrange').onclick = () => {
   const c = person(), key = $('roomSel').value;
   c.command(async () => { await c.goToRoom(key); for (let i = 0; i < 3; i++) await c.rearrange(); c.say('How about that?'); });
-  setStatus(`${c.name} is making the ${ROOMS[key].label.toLowerCase()} his own`);
+  setStatus(`${c.name} is making the ${ROOMS[key].label.toLowerCase()} their own`);
 };
 $('charPause').onclick = () => { const c = person(); c.paused = !c.paused; renderPerson(); };
 $('charFollow').onclick = () => {
@@ -1281,7 +1383,8 @@ setInterval(() => { const c = person(); if (c && state.mode === 'people') $('cha
 
 async function startPeople() {
   const saved = loadPeople();
-  const api = { rooms, ROOMS, state, act, moveItem, save, sfx, human, route, STAIRS };
+  const heading = () => Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
+  const api = { rooms, ROOMS, state, act, moveItem, save, sfx, human, route, STAIRS, people, heading };
   for (const def of CHARACTERS) {
     const c = await new Character(api, def, saved[def.id]).load();
     c.placeIn(def.home);
@@ -1307,6 +1410,7 @@ renderer.setAnimationLoop(() => {
   cutaway();
   for (const c of people) c.update(dt, camera);
   placeLinkCard();
+  placeCharMenu();
   if (follow && !tween) {
     const d = follow.worldPos().add(new V3(0, 0.5, 0)).sub(controls.target).multiplyScalar(Math.min(1, dt * 3));
     controls.target.add(d); camera.position.add(d);

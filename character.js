@@ -20,6 +20,16 @@ export const CHARACTERS = [{
   home: 'lounge',
   bio: 'Marc likes a warm, cozy room and stays up late reading. Fairly tidy, a little curious, always up for music.',
   traits: { tidy: 0.6, cozy: 0.75, bookish: 0.65, energy: 0.45, social: 0.6, curious: 0.5, music: 0.55, nightOwl: 0.7 },
+}, {
+  // shortcut: shares Marc's model with a colour tint; drop a new Mixamo character in public/characters/ and point dir at it.
+  id: 'juno',
+  name: 'Juno',
+  dir: '/characters/marc/',
+  tint: 0x9cc8ff,
+  clips: { idle: 'stand', walk: 'walking', wave: 'greeting', jump: 'jump', jacks: 'jumping-jacks', pose: 'dynamic-pose', trip: 'tripping' },
+  home: 'study',
+  bio: 'Juno is sporty and chatty, always humming something, and a little messy. Up early, out the door, back with stories.',
+  traits: { tidy: 0.3, cozy: 0.4, bookish: 0.35, energy: 0.8, social: 0.85, curious: 0.7, music: 0.75, nightOwl: 0.25 },
 }];
 
 export const TRAITS = [
@@ -95,7 +105,7 @@ export class Character {
       o.frustumCulled = false; // skinned bounds are stale once animated
       if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals(); // Mixamo export has none -> NaN lighting
       const src = Array.isArray(o.material) ? o.material[0] : o.material;
-      o.material = new THREE.MeshStandardMaterial({ map: src.map, roughness: 0.8 });
+      o.material = new THREE.MeshStandardMaterial({ map: src.map, roughness: 0.8, color: this.def.tint ?? 0xffffff });
       this.mats.push(o.material);
     });
     this.model = base;
@@ -293,7 +303,7 @@ export class Character {
   }
 
   face(x, z) { this.turnTo = Math.atan2(x - this.root.position.x, z - this.root.position.z); }
-  faceCamera() { this.turnTo = CAMERA_HEADING; }
+  faceCamera() { this.turnTo = this.api.heading?.() ?? CAMERA_HEADING; }
 
   // Spot in front of a piece of furniture where he can reach it.
   spotFor(w) {
@@ -382,6 +392,8 @@ export class Character {
     for (;;) {
       try {
         if (this.queue.length) await this.queue.shift()();
+        else if (this.controlled) { this.doing = 'waiting for you to steer'; await this.sleep(0.3); }
+        else if (this.chatting) { this.doing = 'chatting with you'; await this.sleep(0.3); }
         else if (this.paused) { this.doing = 'taking a break'; await this.sleep(0.5); }
         else {
           const a = this.choose();
@@ -450,6 +462,45 @@ export class Character {
     return this.wait((done) => { this.moving = { w, from, to: [x, z, rot], t: 0, done }; });
   }
 
+  // ---------- conversations ----------
+  // Someone free to talk to: not steered by the user, not chatting with them, not already in a conversation.
+  free() { return !this.controlled && !this.chatting && !this.paused && !this.talking; }
+  partner() { return this.api.people.find((o) => o !== this && o.free()); }
+  // Walks over to o and has a short back-and-forth; o waits where it is until it's over.
+  async talkTo(o) {
+    let release = null, over = false;
+    this.talking = o.talking = true;
+    o.command(() => (over ? null : o.wait((done) => { release = done; o.doing = `chatting with ${this.name}`; })));
+    try {
+      this.doing = `going to talk to ${o.name}`;
+      await this.goToRoom(o.room);
+      const op = o.root.position;
+      await this.walkTo(op.x + 0.5, op.z + 0.35);
+      this.face(op.x, op.z); o.face(this.root.position.x, this.root.position.z);
+      this.doing = `chatting with ${o.name}`;
+      for (const [who, line] of dialogue(this, o)) {
+        (who ? o : this).say(line, 3);
+        await this.sleep(2.8);
+      }
+    } finally {
+      over = true;
+      this.talking = o.talking = false;
+      release?.();
+    }
+  }
+  // Used when the server can't reach Claude: a simple keyword reply in his voice.
+  reply(text) {
+    const s = text.toLowerCase(), t = this.t;
+    if (/\b(hi|hey|hello|yo|sup)\b/.test(s)) return pick(LINES.wave);
+    if (/how are you|how's it going|you ok/.test(s)) return t.energy > 0.6 ? 'Great! Full of beans.' : t.cozy > 0.6 ? 'Cozy and content, thanks.' : "Not bad. Can't complain.";
+    if (/what.*(doing|up to)/.test(s)) return `Just ${this.doing}.`;
+    if (/name|who are you/.test(s)) return `I'm ${this.name}. I live here.`;
+    if (/music|song|radio/.test(s)) return t.music > 0.5 ? 'Music makes this place. Put the radio on?' : 'I like it quiet, honestly.';
+    if (/book|read/.test(s)) return t.bookish > 0.5 ? "I'm halfway through something good." : 'Reading puts me to sleep.';
+    if (/bye|see you|later/.test(s)) return 'See you around!';
+    return pick(['Ha, maybe.', 'Hm, tell me more.', 'I was just thinking that.', 'Sure, why not.', "That's a good question."]);
+  }
+
   // ---------- per frame ----------
   update(dt, camera) {
     this.mixer.update(dt);
@@ -489,8 +540,28 @@ export class Character {
   }
 }
 
+// Short scripted chats between two characters, picked by what they both like. [0 = starter / 1 = the other one, line]
+const TALKS = {
+  music: [[0, 'Did you hear that song on the radio earlier?'], [1, 'The one with the piano? On repeat all day.'], [0, 'Same. Turn it up next time.']],
+  bookish: [[0, 'Finished anything good lately?'], [1, "Halfway through a mystery. Don't spoil it."], [0, "I'd never. It was the gardener."], [1, 'Hey!']],
+  energy: [[0, 'Run tomorrow morning?'], [1, 'Only if you wake me up.'], [0, "Six o'clock. No excuses."]],
+  nightOwl: [[0, "You're still up too?"], [1, 'Best hours of the day.'], [0, 'Tea?'], [1, 'Always.']],
+  cozy: [[0, 'This lamp makes the whole room.'], [1, 'Blanket, lamp, rain. Perfect.']],
+  tidy: [[0, 'Did you move my mug again?'], [1, 'It was on the stairs!'], [0, '...fair.']],
+  curious: [[0, 'Have you seen the new roommate yet?'], [1, 'Not yet. I heard their room has a laptop with a secret link.'], [0, 'Of course it does.']],
+  social: [[0, "How's your day going?"], [1, 'Better now. What have you been up to?'], [0, 'Oh, you know. Moving furniture.']],
+};
+function dialogue(a, b) {
+  const topics = Object.keys(TALKS).filter((k) => k === 'social' || a.t[k] + b.t[k] > 1);
+  return TALKS[pick(topics)];
+}
+
 // Each activity scores itself from his traits + what's in the room, then runs as an async script.
 const ACTIVITIES = [
+  {
+    id: 'talk', score: (c) => (c.partner() ? 0.1 + c.t.social * 0.5 : 0),
+    run: async (c) => { const o = c.partner(); if (o) await c.talkTo(o); },
+  },
   { id: 'wander', score: () => 0.25, run: async (c) => { c.doing = 'pottering about'; await c.walkTo(rand(-1.1, 1.2), rand(-1.1, 1.2)); } },
   {
     id: 'visit', score: (c) => 0.12 + c.t.curious * 0.3,

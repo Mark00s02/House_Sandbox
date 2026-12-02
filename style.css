@@ -144,3 +144,22 @@ body.panel-open .caption { display: none; }
 .call-grid figure { cursor: zoom-in; }
 .call-grid figure.big { grid-column: 1 / -1; cursor: zoom-out; }
 .call-grid video { object-fit: contain; }
+
+/* ---- character menu, steering, chat ---- */
+.menu { width: min(260px, calc(100vw - 32px)); }
+.menu .grid.three { margin-top: .7rem; }
+.steer { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); z-index: 4; font-family: "DM Sans", system-ui, sans-serif; }
+.steer b { color: var(--accent); font-weight: 500; }
+.steer .link { margin-left: .6rem; font-size: .8rem; text-decoration: underline; }
+.chat { position: fixed; right: 24px; bottom: 90px; width: min(340px, calc(100vw - 32px)); z-index: 4; font-family: "DM Sans", system-ui, sans-serif; font-size: .8rem; }
+.chat-log { display: flex; flex-direction: column; gap: .4rem; max-height: 40vh; overflow-y: auto; margin: .8rem 0 .4rem; }
+.chat-log p { margin: 0; padding: .45rem .7rem; border-radius: 12px; max-width: 85%; line-height: 1.4; }
+.chat-log .me { align-self: flex-end; background: rgba(240,168,90,.18); }
+.chat-log .them { align-self: flex-start; background: #f6efe4; color: #2a1d12; }
+.chat-log:empty::before { content: "Say hello."; color: var(--muted); }
+.chat-form { display: grid; grid-template-columns: 1fr auto; gap: .4rem; }
+.chat-form input { font: inherit; color: var(--ink); background: rgba(255,255,255,.04); border: 1px solid var(--line); border-radius: 10px; padding: .65rem .7rem; }
+.chat-form button { background: rgba(240,168,90,.14); border: 1px solid rgba(240,168,90,.4); border-radius: 10px; padding: 0 .9rem; }
+.chat-form button:disabled { opacity: .5; }
+.hint.tight:empty { display: none; }
+@media (max-width: 640px) { .chat { right: 8px; left: 8px; width: auto; bottom: 8px; } .steer { bottom: 180px; white-space: normal; text-align: center; } }

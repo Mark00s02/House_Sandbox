@@ -52,12 +52,12 @@
       <div id="traits" class="traits"></div>
       <div class="grid two">
         <button id="charCall">Call to this room</button>
-        <button id="charArrange">Arrange it his way</button>
+        <button id="charArrange">Arrange it their way</button>
         <button id="charWave">Say hi</button>
         <button id="charFollow" aria-pressed="false">Follow</button>
         <button id="charPause">❚❚ Pause</button>
       </div>
-      <p class="hint">He chooses what to do from these traits: lamps, drawers, books, music, exercise, and moving furniture to suit him.</p>
+      <p class="hint">They choose what to do from these traits: lamps, drawers, books, music, exercise, chatting with each other, and moving furniture. Click someone in the house to steer them or chat.</p>
     </div>
 
     <div id="discoverBox">
@@ -119,6 +119,35 @@
     <a id="linkA" class="act link-out" target="_blank" rel="noopener noreferrer"></a>
     <p id="linkNone" class="hint" hidden>No link yet. Add one under People → Roommates.</p>
   </div>
+
+  <div id="charMenu" class="panel card menu" role="dialog" aria-labelledby="charMenuWho" hidden>
+    <div class="play-head">
+      <p class="eyebrow" id="charMenuWho"></p>
+      <button class="close" id="menuClose" aria-label="Close">✕</button>
+    </div>
+    <div class="grid three">
+      <button id="menuControl">Control</button>
+      <button id="menuChat">Chat</button>
+      <button id="menuWave">Say hi</button>
+    </div>
+  </div>
+
+  <div id="steerHud" class="pill steer" role="status" hidden>
+    Steering <b id="steerWho"></b> · click the floor or something to use <button class="link" id="steerStop">Let go</button>
+  </div>
+
+  <section id="chat" class="panel chat" aria-labelledby="chatWho" hidden>
+    <div class="play-head">
+      <p class="eyebrow" id="chatWho">Chat</p>
+      <button class="close" id="chatClose" aria-label="Close chat">✕</button>
+    </div>
+    <div id="chatLog" class="chat-log" aria-live="polite"></div>
+    <p id="chatNote" class="hint tight"></p>
+    <form id="chatForm" class="chat-form">
+      <input id="chatInput" maxlength="500" autocomplete="off" placeholder="Say something…" aria-label="Message">
+      <button id="chatSend">Send</button>
+    </form>
+  </section>
 
   <section id="call" class="panel call" aria-labelledby="callTitle" hidden>
     <div class="play-head">
